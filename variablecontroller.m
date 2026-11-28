@@ -1,4 +1,4 @@
-function [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
+function [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
 %VARIABLECONTROLLER Simulate the observer-based cart-pendulum controller.
 %   [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS) uses a 1 m
 %   target, a 6 s simulation, and a 5 degree initial pendulum angle.
@@ -7,6 +7,10 @@ function [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS,targetDistance,du
 %   and may be negative or zero. The initial angle is measured from upright.
 %   OS is a fraction (e.g. 0.05 for 5%); Ts and duration are in seconds.
 %   Returned theta is in radians. Requires Control System Toolbox.
+%   A fifth output, smallAngleCheck, flags any simulated sample outside
+%   +/-acos(1/1.01) rad (about 8.07 deg). Within this band, sin(theta) ~ theta
+%   and cos(theta) ~ 1 each have at most 1% relative error near upright.
+%   This is a trigonometric check, not a bound on the full model error.
     if nargin < 6
         targetDistance = 1;
     end
@@ -79,4 +83,17 @@ function [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS,targetDistance,du
     x_hat = Y(:, 1:4) - Y(:, 5:8);
     u = -(K * x_hat')' + G * r';
 
+    % Cosine is the stricter condition: (1 - cos(theta))/cos(theta) <= 0.01.
+    % Check the entire sampled trajectory, even if it returns to upright.
+    limitRad = acos(1 / 1.01);
+    outside = abs(theta) > limitRad;
+    firstOutside = find(outside, 1);
+    [peakAngleRad, peakIndex] = max(abs(theta));
+    smallAngleCheck = struct('errorTolerance', 0.01, ...
+        'limitRad', limitRad, 'limitDeg', rad2deg(limitRad), ...
+        'exceeded', any(outside), 'peakAngleDeg', rad2deg(peakAngleRad), ...
+        'peakTime', T(peakIndex), 'firstExceedanceTime', NaN);
+    if ~isempty(firstOutside)
+        smallAngleCheck.firstExceedanceTime = T(firstOutside);
+    end
 end

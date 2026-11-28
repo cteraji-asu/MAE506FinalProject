@@ -5,11 +5,14 @@ function fig = cartPendulumGUI
 %   click Run Simulation. The second tab plots x, theta, and control force u.
 %   Requires Control System Toolbox and variablecontroller.m on the path.
 %   Set target distance (m), duration (s), and initial angle (degrees).
-%   Random initial angle mode draws uniformly from -7 to +7 degrees on each
+%   Random initial angle mode draws uniformly from -5 to +5 degrees on each
 %   run; the actual angle used is displayed and saved with the results.
 %   OS and Ts are pole-design targets; the full response may differ.
 %   fig = cartPendulumGUI returns the window; fig.UserData holds the latest
 %   simulation's parameters, time, x_pos, theta (rad), and u (N).
+%   A persistent flag above both tabs reports the full response's small-angle
+%   check against the 1% trigonometric-error band (about +/-8.07 degrees).
+%   Diagnostics are also stored in fig.UserData.smallAngleCheck.
 
 stopRequested = false;
 fig = uifigure('Name', 'Cart-Pendulum Controller', ...
@@ -48,7 +51,7 @@ randomAngleButton = uibutton(settings, 'state', ...
 randomAngleButton.Layout.Row = 12;
 randomAngleButton.Layout.Column = [1, 2];
 angleUsedLabel = uilabel(settings, ...
-    'Text', 'Random mode draws -7 to +7 deg each run.', ...
+    'Text', 'Random mode draws -5 to +5 deg each run.', ...
     'Tag', 'AngleUsedLabel', 'WordWrap', 'on');
 angleUsedLabel.Layout.Row = 13;
 angleUsedLabel.Layout.Column = [1, 2];
@@ -70,7 +73,19 @@ designNote = uilabel(settings, 'Text', ...
 designNote.Layout.Row = 17;
 designNote.Layout.Column = [1, 2];
 
-tabs = uitabgroup(layout, 'Tag', 'ResultsTabs');
+resultsLayout = uigridlayout(layout, [2, 1]);
+resultsLayout.RowHeight = {66, '1x'};
+resultsLayout.Padding = [0, 0, 0, 0];
+flagPanel = uipanel(resultsLayout, 'BackgroundColor', [0.94, 0.94, 0.94]);
+flagLayout = uigridlayout(flagPanel, [1, 1]);
+flagLayout.Padding = [10, 5, 10, 5];
+warningFlag = uilabel(flagLayout, 'Text', ...
+    'Small-angle check: run a simulation to check the +/-8.07 deg band.', ...
+    'Tag', 'SmallAngleFlag', 'FontWeight', 'bold', 'WordWrap', 'on');
+warningFlag.Tooltip = ['Checks every simulated theta sample against the 1% relative-error ' ...
+    'band for sin(theta) ~ theta and cos(theta) ~ 1. ' ...
+    'This does not bound the full linear-model error or check omitted velocity terms.'];
+tabs = uitabgroup(resultsLayout, 'Tag', 'ResultsTabs');
 animationTab = uitab(tabs, 'Title', 'Animation');
 animationLayout = uigridlayout(animationTab, [1, 1]);
 animationAxes = uiaxes(animationLayout, 'Tag', 'AnimationAxes');
@@ -125,14 +140,18 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
             duration = durationField.Value;
             initialAngleDeg = initialAngleField.Value;
             if randomAngleButton.Value
-                initialAngleDeg = -7 + 14 * rand;
+                initialAngleDeg = -5 + 10 * rand;
             end
+            flagPanel.BackgroundColor = [0.94, 0.94, 0.94];
+            flagLayout.BackgroundColor = flagPanel.BackgroundColor;
+            warningFlag.FontColor = [0.25, 0.25, 0.25];
+            warningFlag.Text = 'Small-angle check: computing the new response...';
             status.Text = 'Computing controller and simulating...';
             drawnow;
             if shouldStop()
                 return;
             end
-            [x_pos, theta, u, T] = variablecontroller(m, M, l, Ts, OS, ...
+            [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m, M, l, Ts, OS, ...
                 targetDistance, duration, initialAngleDeg);
             if any(~isfinite([x_pos(:); theta(:); u(:); T(:)]))
                 error('cartPendulumGUI:NonfiniteResponse', ...
@@ -142,11 +161,32 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
                 'l', l, 'Ts', Ts, 'OS', OS, 'targetDistance', targetDistance, ...
                 'duration', duration, 'initialAngleDeg', initialAngleDeg, ...
                 'randomInitialAngle', randomAngleButton.Value), ...
-                'T', T, 'x_pos', x_pos, 'theta', theta, 'u', u);
+                'T', T, 'x_pos', x_pos, 'theta', theta, 'u', u, ...
+                'smallAngleCheck', smallAngleCheck);
+            if smallAngleCheck.exceeded
+                flagPanel.BackgroundColor = [1, 0.91, 0.89];
+                flagLayout.BackgroundColor = flagPanel.BackgroundColor;
+                warningFlag.FontColor = [0.7, 0.1, 0.05];
+                warningFlag.Text = sprintf(['WARNING: Full simulation exceeds +/-%.2f deg.\n' ...
+                    'Peak |theta|: %.2f deg at %.3f s. First outside: %.3f s.'], ...
+                    smallAngleCheck.limitDeg, smallAngleCheck.peakAngleDeg, ...
+                    smallAngleCheck.peakTime, smallAngleCheck.firstExceedanceTime);
+            else
+                flagPanel.BackgroundColor = [0.9, 0.97, 0.91];
+                flagLayout.BackgroundColor = flagPanel.BackgroundColor;
+                warningFlag.FontColor = [0.1, 0.4, 0.16];
+                warningFlag.Text = sprintf(['WITHIN BAND: All simulated samples stay within +/-%.2f deg.\n' ...
+                    'Peak |theta|: %.2f deg. Trigonometric approximation error <= 1%% in this band.'], ...
+                    smallAngleCheck.limitDeg, smallAngleCheck.peakAngleDeg);
+            end
             angleUsedLabel.Text = sprintf('Initial angle used: %+.3f deg', initialAngleDeg);
             plot(positionAxes, T, x_pos, 'LineWidth', 1.5);
             yline(positionAxes, targetDistance, '--r', 'Target');
             plot(angleAxes, T, rad2deg(theta), 'LineWidth', 1.5);
+            yline(angleAxes, smallAngleCheck.limitDeg, '--r', ...
+                sprintf('+%.2f deg', smallAngleCheck.limitDeg));
+            yline(angleAxes, -smallAngleCheck.limitDeg, '--r', ...
+                sprintf('-%.2f deg', smallAngleCheck.limitDeg));
             plot(forceAxes, T, u, 'LineWidth', 1.5);
             configureAxes(positionAxes, 'Cart position x', 'x (m)');
             configureAxes(angleAxes, 'Pendulum angle theta', 'theta (deg)');
@@ -165,6 +205,10 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
             end
         catch err
             if isgraphics(fig)
+                flagPanel.BackgroundColor = [0.94, 0.94, 0.94];
+                flagLayout.BackgroundColor = flagPanel.BackgroundColor;
+                warningFlag.FontColor = [0.25, 0.25, 0.25];
+                warningFlag.Text = 'Small-angle check unavailable: simulation failed.';
                 status.Text = 'Simulation failed. Check parameters and try again.';
                 uialert(fig, err.message, 'Simulation Error');
             end
