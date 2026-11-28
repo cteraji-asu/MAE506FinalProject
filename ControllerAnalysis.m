@@ -89,3 +89,5 @@ ylabel('Force (N)');
 xlabel('Time (s)');
 title('Control Effort');
 grid on;
+
+animateCartPendulum(x_pos,theta,T)
