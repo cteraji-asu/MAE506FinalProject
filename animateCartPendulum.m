@@ -1,4 +1,4 @@
-function fig = animateCartPendulum(x_pos, theta, t, l)
+function fig = animateCartPendulum(x_pos, theta, t, l, varargin)
 %ANIMATECARTPENDULUM Animate the cart and pendulum mass in real time.
 %   animateCartPendulum(x_pos, theta, t) takes equal-length position (m),
 %   angle (rad), and time (s) vectors. Time must be strictly increasing.
@@ -7,6 +7,9 @@ function fig = animateCartPendulum(x_pos, theta, t, l)
 %   The default length is 0.5 m, matching ControllerAnalysis.m.
 %   fig = animateCartPendulum(...) returns the animation figure handle.
 %   Close the figure to stop playback early.
+%   Optional name/value arguments:
+%       'Parent'  - existing axes or UIAxes for embedded playback.
+%       'StopFcn' - function handle returning true to stop playback.
 %
 %   Example, after running ControllerAnalysis.m:
 %       animateCartPendulum(x_pos, theta, T, l);
@@ -14,6 +17,13 @@ function fig = animateCartPendulum(x_pos, theta, t, l)
 if nargin < 4
     l = 0.5;
 end
+options = inputParser;
+addParameter(options, 'Parent', [], ...
+    @(value) isempty(value) || (isscalar(value) && isgraphics(value, 'axes')));
+addParameter(options, 'StopFcn', @() false, ...
+    @(value) isa(value, 'function_handle'));
+parse(options, varargin{:});
+stopFcn = options.Results.StopFcn;
 validateattributes(x_pos, {'numeric'}, ...
     {'vector', 'real', 'finite', 'nonempty'}, mfilename, 'x_pos', 1);
 validateattributes(theta, {'numeric'}, ...
@@ -54,8 +64,14 @@ xLimits = [min([frameX; bobX]) - cartWidth/2 - padding, ...
 yLimits = [min(-2 * wheelRadius, pivotY - l) - padding, ...
            pivotY + l + padding];
 
-fig = figure('Name', 'Cart and Pendulum Animation', 'Color', 'w');
-ax = axes('Parent', fig);
+ax = options.Results.Parent;
+if isempty(ax)
+    fig = figure('Name', 'Cart and Pendulum Animation', 'Color', 'w');
+    ax = axes('Parent', fig);
+else
+    fig = ancestor(ax, 'figure');
+    cla(ax);
+end
 hold(ax, 'on');
 axis(ax, 'equal');
 xlim(ax, xLimits);
@@ -88,7 +104,7 @@ for k = 1:numel(frameTimes)
     if delay > 0
         pause(delay);
     end
-    if ~isgraphics(fig)
+    if ~isgraphics(fig) || ~isgraphics(ax) || stopFcn()
         return;
     end
     cart.Position = [frameX(k) - cartWidth/2, 0, cartWidth, cartHeight];

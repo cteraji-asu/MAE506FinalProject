@@ -1,4 +1,29 @@
-function [x_pos, theta, u, T] = variablecontroller(m,M,l)
+function [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
+%VARIABLECONTROLLER Simulate the observer-based cart-pendulum controller.
+%   [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS) uses a 1 m
+%   target, a 6 s simulation, and a 5 degree initial pendulum angle.
+%   variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
+%   sets these values explicitly. Target distance is measured from x = 0
+%   and may be negative or zero. The initial angle is measured from upright.
+%   OS is a fraction (e.g. 0.05 for 5%); Ts and duration are in seconds.
+%   Returned theta is in radians. Requires Control System Toolbox.
+    if nargin < 6
+        targetDistance = 1;
+    end
+    if nargin < 7
+        duration = 6;
+    end
+    if nargin < 8
+        initialAngleDeg = 5;
+    end
+    validateattributes(m, {'numeric'}, {'scalar', 'real', 'finite', 'positive'}, mfilename, 'm');
+    validateattributes(M, {'numeric'}, {'scalar', 'real', 'finite', 'positive'}, mfilename, 'M');
+    validateattributes(l, {'numeric'}, {'scalar', 'real', 'finite', 'positive'}, mfilename, 'l');
+    validateattributes(Ts, {'numeric'}, {'scalar', 'real', 'finite', 'positive'}, mfilename, 'Ts');
+    validateattributes(OS, {'numeric'}, {'scalar', 'real', 'finite', '>', 0, '<', 1}, mfilename, 'OS');
+    validateattributes(targetDistance, {'numeric'}, {'scalar', 'real', 'finite'}, mfilename, 'targetDistance');
+    validateattributes(duration, {'numeric'}, {'scalar', 'real', 'finite', 'positive'}, mfilename, 'duration');
+    validateattributes(initialAngleDeg, {'numeric'}, {'scalar', 'real', 'finite'}, mfilename, 'initialAngleDeg');
     g = 9.81;
 
     A = [0 1 0 0;
@@ -9,17 +34,6 @@ function [x_pos, theta, u, T] = variablecontroller(m,M,l)
     B = [0; 1/M; 0; -1/(M*l)];
 
     C = [1 0 0 0];
-
-    D = 0;
-
-    eigenV = eig(A);
-
-    Control = rank(ctrb(A, B));
-
-    Observ = rank(obsv(A, C));
-
-    Ts = 3;
-    OS = 0.05;
 
     zeta = -log(OS)/sqrt(pi^2+log(OS)^2);
     sigma = 4/Ts;
@@ -50,10 +64,11 @@ function [x_pos, theta, u, T] = variablecontroller(m,M,l)
 
     sys_cl = ss(A_cl, B_cl, C_cl, D_cl);
 
-    t = 0:0.01:6;
-    r = ones(size(t));
+    % Use uniform samples at most 0.01 s apart and include the exact end time.
+    t = linspace(0, duration, max(2, ceil(duration / 0.01) + 1));
+    r = targetDistance * ones(size(t));
 
-    x0 = [0; 0; deg2rad(5); 0];
+    x0 = [0; 0; deg2rad(initialAngleDeg); 0];
     xhat0 = [0; 0; 0; 0];
     e0 = x0 - xhat0;
 
