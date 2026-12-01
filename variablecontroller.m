@@ -1,4 +1,4 @@
-function [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
+function [x_pos, theta, u, T, smallAngleCheck, analysis, performance] = variablecontroller(m,M,l,Ts,OS,targetDistance,duration,initialAngleDeg)
 %VARIABLECONTROLLER Simulate the observer-based cart-pendulum controller.
 %   [x_pos, theta, u, T] = variablecontroller(m,M,l,Ts,OS) uses a 1 m
 %   target, a 6 s simulation, and a 5 degree initial pendulum angle.
@@ -11,6 +11,8 @@ function [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m,M,l,Ts,OS,
 %   +/-acos(1/1.01) rad (about 8.07 deg). Within this band, sin(theta) ~ theta
 %   and cos(theta) ~ 1 each have at most 1% relative error near upright.
 %   This is a trigonometric check, not a bound on the full model error.
+%   Optional sixth and seventh outputs return pole/rank analysis and sampled
+%   response performance. See assessCartPerformance for metric definitions.
     if nargin < 6
         targetDistance = 1;
     end
@@ -96,4 +98,9 @@ function [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m,M,l,Ts,OS,
     if ~isempty(firstOutside)
         smallAngleCheck.firstExceedanceTime = T(firstOutside);
     end
+    analysis = struct('openLoopPoles', eig(A), 'controllerPoles', eig(A-B*K), ...
+        'observerPoles', eig(A-L*C), 'combinedPoles', eig(A_cl), ...
+        'controllabilityRank', rank(ctrb(A,B)), ...
+        'observabilityRank', rank(obsv(A,C)), 'stateCount', size(A,1));
+    performance = assessCartPerformance(T, x_pos, theta, u, targetDistance, Ts, OS);
 end

@@ -13,6 +13,7 @@ function fig = cartPendulumGUI
 %   A persistent flag above both tabs reports the full response's small-angle
 %   check against the 1% trigonometric-error band (about +/-8.07 degrees).
 %   Diagnostics are also stored in fig.UserData.smallAngleCheck.
+%   Analysis and Performance tabs show poles, ranks, and achieved metrics.
 
 stopRequested = false;
 fig = uifigure('Name', 'Cart-Pendulum Controller', ...
@@ -101,6 +102,28 @@ forceAxes = uiaxes(responsesLayout, 'Tag', 'ForceAxes');
 configureAxes(positionAxes, 'Cart position x', 'x (m)');
 configureAxes(angleAxes, 'Pendulum angle theta', 'theta (deg)');
 configureAxes(forceAxes, 'Control force u', 'u (N)');
+analysisTab = uitab(tabs, 'Title', 'Analysis');
+analysisLayout = uigridlayout(analysisTab, [4, 1]);
+analysisLayout.RowHeight = {26, '1x', '1x', 44};
+uilabel(analysisLayout, 'Text', 'System properties and actual pole locations', 'FontWeight', 'bold');
+analysisTable = uitable(analysisLayout, 'Tag', 'AnalysisTable', ...
+    'ColumnName', {'Property', 'Result'}, 'RowName', [], ...
+    'ColumnWidth', {260, 'auto'}, 'ColumnEditable', [false, false]);
+poleTable = uitable(analysisLayout, 'Tag', 'PoleTable', ...
+    'ColumnName', {'Mode', 'Open loop', 'Controller (A-BK)', 'Observer (A-LC)'}, ...
+    'ColumnWidth', {55, 'auto', 'auto', 'auto'}, 'RowName', []);
+uilabel(analysisLayout, 'Text', ...
+    'Stability refers to the linear model. Ranks use the measured output y = x.', ...
+    'WordWrap', 'on');
+performanceTab = uitab(tabs, 'Title', 'Performance');
+performanceLayout = uigridlayout(performanceTab, [3, 1]);
+performanceLayout.RowHeight = {26, '1x', 100};
+uilabel(performanceLayout, 'Text', 'Achieved performance over the full simulation', 'FontWeight', 'bold');
+performanceTable = uitable(performanceLayout, 'Tag', 'PerformanceTable', ...
+    'ColumnName', {'Metric', 'Target/reference', 'Measured', 'Assessment'}, ...
+    'ColumnWidth', {150, 145, 130, 'auto'}, 'RowName', []);
+performanceNote = uilabel(performanceLayout, 'Tag', 'PerformanceNote', ...
+    'Text', 'Run a simulation to calculate achieved performance.', 'WordWrap', 'on');
 inputFields = [massField, cartMassField, lengthField, overshootField, ...
     settlingField, targetField, durationField, initialAngleField];
 
@@ -146,12 +169,16 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
             flagLayout.BackgroundColor = flagPanel.BackgroundColor;
             warningFlag.FontColor = [0.25, 0.25, 0.25];
             warningFlag.Text = 'Small-angle check: computing the new response...';
+            analysisTable.Data = {};
+            poleTable.Data = {};
+            performanceTable.Data = {};
+            performanceNote.Text = 'Computing achieved performance...';
             status.Text = 'Computing controller and simulating...';
             drawnow;
             if shouldStop()
                 return;
             end
-            [x_pos, theta, u, T, smallAngleCheck] = variablecontroller(m, M, l, Ts, OS, ...
+            [x_pos, theta, u, T, smallAngleCheck, analysis, performance] = variablecontroller(m, M, l, Ts, OS, ...
                 targetDistance, duration, initialAngleDeg);
             if any(~isfinite([x_pos(:); theta(:); u(:); T(:)]))
                 error('cartPendulumGUI:NonfiniteResponse', ...
@@ -162,7 +189,44 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
                 'duration', duration, 'initialAngleDeg', initialAngleDeg, ...
                 'randomInitialAngle', randomAngleButton.Value), ...
                 'T', T, 'x_pos', x_pos, 'theta', theta, 'u', u, ...
-                'smallAngleCheck', smallAngleCheck);
+                'smallAngleCheck', smallAngleCheck, 'analysis', analysis, ...
+                'performance', performance);
+            analysisTable.Data = {
+                'Open-loop stability', poleStability(analysis.openLoopPoles);
+                'Controller stability', poleStability(analysis.controllerPoles);
+                'Observer stability', poleStability(analysis.observerPoles);
+                'Combined controller + observer', poleStability(analysis.combinedPoles);
+                'Controllability rank', sprintf('%d / %d', analysis.controllabilityRank, analysis.stateCount);
+                'Observability rank', sprintf('%d / %d', analysis.observabilityRank, analysis.stateCount)};
+            poleTable.Data = [num2cell((1:4)'), ...
+                arrayfun(@formatPole, analysis.openLoopPoles, 'UniformOutput', false), ...
+                arrayfun(@formatPole, analysis.controllerPoles, 'UniformOutput', false), ...
+                arrayfun(@formatPole, analysis.observerPoles, 'UniformOutput', false)];
+            p = performance;
+            settlingValue = 'Not confirmed';
+            settlingAssessment = p.settlingStatus;
+            if isfinite(p.settlingTime)
+                settlingValue = sprintf('%.3f s', p.settlingTime);
+                settlingAssessment = targetAssessment(p.settlingTime, Ts);
+            end
+            overshootValue = 'N/A (zero step)';
+            overshootAssessment = 'No position step commanded';
+            if isfinite(p.overshootPercent)
+                overshootValue = sprintf('%.2f %%', p.overshootPercent);
+                overshootAssessment = targetAssessment(p.overshootPercent, OS*100);
+            end
+            performanceTable.Data = {
+                'Overshoot', sprintf('<= %.2f %%', OS*100), overshootValue, overshootAssessment;
+                'Settling time', sprintf('<= %.3f s', Ts), settlingValue, settlingAssessment;
+                'Final position', sprintf('%.4f m', targetDistance), sprintf('%.4f m', p.finalPosition), 'At simulation end';
+                'Final position error', '0 m', sprintf('%+.6f m', p.finalPositionError), 'Target minus final position';
+                'Peak |theta|', sprintf('<= %.2f deg', smallAngleCheck.limitDeg), sprintf('%.3f deg', p.peakAngleDeg), targetAssessment(p.peakAngleDeg, smallAngleCheck.limitDeg);
+                'Peak |u|', 'No force limit specified', sprintf('%.3f N', p.peakForce), 'Maximum absolute force'};
+            performanceNote.Text = sprintf(['Settling: position stays within +/-%.4g m (2%% of the commanded step; minimum 1 mm), ' ...
+                'with at least %.1f s in band through the simulation end. %s.\n' ...
+                'Overshoot is measured in the commanded direction, including for negative targets. ' ...
+                'Final error is a finite-time residual, not proof of steady-state tracking. Metrics use the full sampled response even if animation is stopped.'], ...
+                p.settlingBand, p.minimumHoldTime, p.settlingStatus);
             if smallAngleCheck.exceeded
                 flagPanel.BackgroundColor = [1, 0.91, 0.89];
                 flagLayout.BackgroundColor = flagPanel.BackgroundColor;
@@ -209,6 +273,7 @@ inputFields = [massField, cartMassField, lengthField, overshootField, ...
                 flagLayout.BackgroundColor = flagPanel.BackgroundColor;
                 warningFlag.FontColor = [0.25, 0.25, 0.25];
                 warningFlag.Text = 'Small-angle check unavailable: simulation failed.';
+                performanceNote.Text = 'Performance unavailable: simulation failed.';
                 status.Text = 'Simulation failed. Check parameters and try again.';
                 uialert(fig, err.message, 'Simulation Error');
             end
@@ -254,4 +319,26 @@ title(ax, heading);
 ylabel(ax, units);
 xlabel(ax, 'Time (s)');
 grid(ax, 'on');
+end
+
+function text = poleStability(poles)
+if any(real(poles) > 1e-8)
+    text = 'Unstable';
+elseif all(real(poles) < -1e-8)
+    text = 'Asymptotically stable';
+else
+    text = 'Not asymptotically stable (boundary poles)';
+end
+end
+
+function text = targetAssessment(measured, target)
+if measured <= target + 1e-10
+    text = 'Meets target';
+else
+    text = 'Exceeds target';
+end
+end
+
+function text = formatPole(pole)
+text = sprintf('%.5g%+.5gi', real(pole), imag(pole));
 end
